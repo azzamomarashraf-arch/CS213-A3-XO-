@@ -1,9 +1,5 @@
 #pragma once
- 
-#include <array>
-#include <iomanip>
 #include <iostream>
-#include <limits>
 #include <memory>
 #include <optional>
 #include <random>
@@ -13,336 +9,230 @@
 
 namespace bgf {
 
-    template <typename T> class Board;
-    template <typename T> class Player;
+struct CellPos {
+    int x;
+    int y;
+};
 
-    enum class PlayerType {
-        HUMAN,
-        RANDOM,
-        AI
-    };
+enum class PlayerType {
+    HUMAN,
+    RANDOM,
+    AI
+};
 
-    enum class GameStatus {
-        IN_PROGRESS,
-        WIN,
-        LOSE,
-        DRAW
-    };
+enum class GameStatus {
+    IN_PROGRESS,
+    WIN,
+    LOSE,
+    DRAW
+};
 
-    /**
-     * @brief Represents a move on the board.
-     * For standard games, only (x, y, symbol) are used (origin is std::nullopt).
-     * For piece-moving games (like 4x4 Tic-Tac-Toe), origin stores (from_x, from_y).
-     */
-    template <typename T>
-    class Move {
-    protected:
-        int x;
-        int y;
-        T symbol;
-        std::optional<std::pair<int, int>> origin;
+template <typename T>
+class Move {
+private:
+    int x;
+    int y;
+    T symbol;
+    std::optional<CellPos> origin;
 
-    public:
-        // Standard move (no origin)
-        Move(int x, int y, T symbol)
-            : x(x), y(y), symbol(symbol), origin(std::nullopt) {
-        }
+public:
+    Move(int x, int y, T symbol, std::optional<CellPos> origin = std::nullopt)
+        : x(x), y(y), symbol(symbol), origin(origin) {}
 
-        // Piece-moving move (with explicit from_x, from_y)
-        Move(int x, int y, T symbol, int from_x, int from_y)
-            : x(x), y(y), symbol(symbol), origin(std::make_pair(from_x, from_y)) {
-        }
+    int get_x() const { return x; }
+    int get_y() const { return y; }
+    T get_symbol() const { return symbol; }
+    bool has_origin() const { return origin.has_value(); }
+    CellPos get_origin() const { return *origin; }
+};
 
-        // Optional-native constructor
-        Move(int x, int y, T symbol, std::optional<std::pair<int, int>> origin)
-            : x(x), y(y), symbol(symbol), origin(origin) {
-        }
+template <typename T>
+class Board {
+protected:
+    int rows;
+    int cols;
+    std::vector<std::vector<T>> board;
 
-        virtual ~Move() = default;
+public:
+    Board(int r, int c) : rows(r), cols(c), board(r, std::vector<T>(c)) {}
+    virtual ~Board() = default;
 
-        int get_x() const { return x; }
-        int get_y() const { return y; }
-        T get_symbol() const { return symbol; }
+    virtual bool update_board(const Move<T>& move) = 0;
+    virtual bool is_win(T symbol) = 0;
+    virtual bool is_draw(T symbol) = 0;
 
-        std::optional<std::pair<int, int>> get_origin() const { return origin; }
-        std::optional<int> get_from_x() const {
-            return origin ? std::optional<int>(origin->first) : std::nullopt;
-        }
-        std::optional<int> get_from_y() const {
-            return origin ? std::optional<int>(origin->second) : std::nullopt;
-        }
-        bool has_origin() const { return origin.has_value(); }
-    };
+    virtual bool is_lose(T symbol) { return false; }
+    virtual std::vector<Move<T>> get_valid_moves(T symbol) const { return {}; }
+    virtual std::unique_ptr<Board<T>> clone() const { return nullptr; }
+    virtual void undo_move(const Move<T>& move) {}
+    virtual std::vector<std::vector<T>> get_display_matrix() const { return board; }
 
-    /**
-     * @brief Abstract base class for any game board.
-     */
-    template <typename T>
-    class Board {
-    protected:
-        int rows;
-        int columns;
-        std::vector<std::vector<T>> board;
-        int n_moves = 0;
+    int get_rows() const { return rows; }
+    int get_cols() const { return cols; }
+};
 
-    public:
-        Board(int rows, int columns, T blank = T{})
-            : rows(rows), columns(columns), board(rows, std::vector<T>(columns, blank)) {
-        }
+template <typename T>
+class Player {
+protected:
+    std::string name;
+    T symbol;
+    PlayerType type;
+    Board<T>* boardPtr = nullptr;
 
-        virtual ~Board() = default;
+public:
+    Player(std::string n, T s, PlayerType t)
+        : name(std::move(n)), symbol(s), type(t) {}
+    virtual ~Player() = default;
 
-        // Core rules (must be implemented by every game)
-        virtual bool update_board(const Move<T>& move) = 0;
-        virtual bool is_win(const Player<T>& player) const = 0;
-        virtual bool is_lose(const Player<T>& player) const { return false; }
-        virtual bool is_draw(const Player<T>& player) const = 0;
+    std::string get_name() const { return name; }
+    T get_symbol() const { return symbol; }
+    PlayerType get_type() const { return type; }
+    void set_board_ptr(Board<T>* b) { boardPtr = b; }
 
-        virtual bool game_is_over(const Player<T>& player) const {
-            return is_win(player) || is_lose(player) || is_draw(player);
-        }
+    virtual std::optional<Move<T>> choose_move() { return std::nullopt; }
+};
 
-        // Optional methods for Smart AI (Minimax/Backtracking) and Random bots
-        virtual bool undo_move(const Move<T>& move) { return false; }
-        virtual std::unique_ptr<Board<T>> clone() const { return nullptr; }
-        virtual std::vector<Move<T>> get_valid_moves(T symbol) const { return {}; }
+template <typename T>
+class RandomPlayer : public Player<T> {
+private:
+    mutable std::mt19937 rng{std::random_device{}()};
 
-        // Override in Memory Tic-Tac-Toe to hide cells on screen while keeping board intact
-        virtual std::vector<std::vector<T>> get_display_matrix() const {
-            return board;
-        }
+public:
+    RandomPlayer(std::string n, T s)
+        : Player<T>(std::move(n), s, PlayerType::RANDOM) {}
 
-        const std::vector<std::vector<T>>& get_board_matrix() const { return board; }
-        int get_rows() const { return rows; }
-        int get_columns() const { return columns; }
-        int get_n_moves() const { return n_moves; }
-        T get_cell(int x, int y) const { return board[x][y]; }
+    std::optional<Move<T>> choose_move() override {
+        if (!this->boardPtr) return std::nullopt;
+        auto moves = this->boardPtr->get_valid_moves(this->symbol);
+        if (moves.empty()) return std::nullopt;
+        std::uniform_int_distribution<size_t> dist(0, moves.size() - 1);
+        return moves[dist(rng)];
+    }
+};
 
-        bool in_bounds(int x, int y) const {
-            return x >= 0 && x < rows && y >= 0 && y < columns;
-        }
-    };
+template <typename T>
+class UI {
+public:
+    virtual ~UI() = default;
+    virtual void display_board_matrix(const std::vector<std::vector<T>>& matrix) const = 0;
+    virtual void display_message(const std::string& msg) const = 0;
+    virtual std::optional<Move<T>> get_human_move(const Player<T>& player) = 0;
+};
 
-    /**
-     * @brief Base Player class.
-     * Human players let the UI gather their move; Computer/AI players override choose_move().
-     */
-    template <typename T>
-    class Player {
-    protected:
-        std::string name;
-        T symbol;
-        PlayerType type;
-        const Board<T>* boardPtr = nullptr; // Non-owning read-only pointer to the board
+template <typename T>
+class ConsoleUI : public UI<T> {
+protected:
+    std::string title;
+    int grid_size;
 
-    public:
-        Player(std::string name, T symbol, PlayerType type)
-            : name(name), symbol(symbol), type(type) {
-        }
+public:
+    ConsoleUI(std::string t, int n = 3) : title(std::move(t)), grid_size(n) {}
 
-        virtual ~Player() = default;
+    void display_board_matrix(const std::vector<std::vector<T>>& matrix) const override {
+        if (matrix.empty()) return;
+        int r_cnt = static_cast<int>(matrix.size());
+        int c_cnt = static_cast<int>(matrix[0].size());
 
-        std::string get_name() const { return name; }
-        T get_symbol() const { return symbol; }
-        PlayerType get_type() const { return type; }
+        std::cout << "\n--- " << title << " ---\n   ";
+        for (int c = 0; c < c_cnt; ++c) std::cout << " " << c << "  ";
+        std::cout << "\n";
 
-        void set_board_ptr(const Board<T>* b) { boardPtr = b; }
-        const Board<T>* get_board_ptr() const { return boardPtr; }
-
-        // Override in Random or AI subclasses to pick a move automatically
-        virtual std::optional<Move<T>> choose_move() {
-            return std::nullopt;
-        }
-    };
-
-    /**
-     * @brief Ready-to-use Random Computer Player.
-     * Works automatically for any game whose board implements get_valid_moves().
-     */
-    template <typename T>
-    class RandomPlayer : public Player<T> {
-    private:
-        std::mt19937 rng{ std::random_device{}() };
-
-    public:
-        RandomPlayer(std::string name, T symbol)
-            : Player<T>(name, symbol, PlayerType::RANDOM) {}
-
-        std::optional<Move<T>> choose_move() override {
-            const Board<T>* board = this->get_board_ptr();
-            if (!board) return std::nullopt;
-
-            std::vector<Move<T>> moves = board->get_valid_moves(this->symbol);
-            if (moves.empty()) return std::nullopt;
-
-            std::uniform_int_distribution<int> dist(0, static_cast<int>(moves.size()) - 1);
-            return moves[dist(rng)];
-        }
-    };
-
-    /**
-     * @brief Abstract UI interface (keeps Console I/O separate from game rules so GUIs are easy).
-     */
-    template <typename T>
-    class UI {
-    public:
-        virtual ~UI() = default;
-
-        virtual void display_message(const std::string& message) = 0;
-        virtual void display_board_matrix(const std::vector<std::vector<T>>& matrix) const = 0;
-        virtual std::array<std::shared_ptr<Player<T>>, 2> setup_players() = 0;
-        virtual std::optional<Move<T>> get_human_move(const Player<T>& player) = 0;
-    };
-
-    /**
-     * @brief Standard Console (Terminal) UI base class.
-     */
-    template <typename T>
-    class ConsoleUI : public UI<T> {
-    protected:
-        int cell_width;
-
-        std::string prompt_player_name(const std::string& label) {
-            std::string name;
-            std::cout << "Enter " << label << " name: ";
-            std::getline(std::cin >> std::ws, name);
-            return name;
-        }
-
-        PlayerType prompt_player_type(const std::string& label) {
-            std::cout << "Choose " << label << " type:\n"
-                << "1. Human\n"
-                << "2. Random Computer\n"
-                << "3. Smart AI\n> ";
-            int choice = 1;
-            while (!(std::cin >> choice) || choice < 1 || choice > 3) {
-                std::cin.clear();
-                std::cin.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
-                std::cout << "Invalid choice. Enter 1, 2, or 3: ";
+        for (int r = 0; r < r_cnt; ++r) {
+            std::cout << r << " |";
+            for (int c = 0; c < c_cnt; ++c) {
+                std::cout << " " << matrix[r][c] << " |";
             }
-            if (choice == 2) return PlayerType::RANDOM;
-            if (choice == 3) return PlayerType::AI;
-            return PlayerType::HUMAN;
+            std::cout << "\n";
         }
+        std::cout << "\n";
+    }
 
-    public:
-        ConsoleUI(int width = 3) : cell_width(width) {}
+    void display_message(const std::string& msg) const override {
+        std::cout << msg << "\n";
+    }
 
-        void display_message(const std::string& message) override {
-            std::cout << message << "\n";
+    std::optional<Move<T>> get_human_move(const Player<T>& player) override {
+        int x, y;
+        std::cout << player.get_name() << " (" << player.get_symbol() << "), enter row and col: ";
+        if (!(std::cin >> x >> y)) return std::nullopt;
+        return Move<T>(x, y, player.get_symbol());
+    }
+};
+
+template <typename T>
+class GameEngine final {
+private:
+    std::shared_ptr<Board<T>> boardPtr;
+    std::vector<std::shared_ptr<Player<T>>> players;
+    std::shared_ptr<UI<T>> ui;
+    size_t current_turn = 0;
+    GameStatus status = GameStatus::IN_PROGRESS;
+    std::string status_message;
+
+public:
+    GameEngine(std::shared_ptr<Board<T>> b,
+               std::vector<std::shared_ptr<Player<T>>> p,
+               std::shared_ptr<UI<T>> u)
+        : boardPtr(std::move(b)), players(std::move(p)), ui(std::move(u)) {
+        for (auto& pl : players) {
+            if (pl) pl->set_board_ptr(boardPtr.get());
         }
+    }
 
-        void display_board_matrix(const std::vector<std::vector<T>>& matrix) const override {
-            if (matrix.empty() || matrix[0].empty()) return;
+    bool submit_move(const Move<T>& move) {
+        if (status != GameStatus::IN_PROGRESS) return false;
+        if (!boardPtr->update_board(move)) return false;
 
-            int rows = static_cast<int>(matrix.size());
-            int cols = static_cast<int>(matrix[0].size());
+        Player<T>& active = *players[current_turn];
+        T sym = active.get_symbol();
 
-            std::cout << "\n    ";
-            for (int j = 0; j < cols; ++j)
-                std::cout << std::setw(cell_width + 1) << j;
-            std::cout << "\n   " << std::string((cell_width + 2) * cols, '-') << "\n";
-
-            for (int i = 0; i < rows; ++i) {
-                std::cout << std::setw(2) << i << " |";
-                for (int j = 0; j < cols; ++j)
-                    std::cout << std::setw(cell_width) << matrix[i][j] << " |";
-                std::cout << "\n   " << std::string((cell_width + 2) * cols, '-') << "\n";
-            }
-            std::cout << std::endl;
+        if (boardPtr->is_win(sym)) {
+            status = GameStatus::WIN;
+            status_message = active.get_name() + " wins!";
+        } else if (boardPtr->is_lose(sym)) {
+            status = GameStatus::LOSE;
+            size_t other = (current_turn + 1) % players.size();
+            status_message = active.get_name() + " loses! " + players[other]->get_name() + " wins!";
+        } else if (boardPtr->is_draw(sym)) {
+            status = GameStatus::DRAW;
+            status_message = "Game ended in a draw!";
+        } else {
+            current_turn = (current_turn + 1) % players.size();
         }
-    };
+        return true;
+    }
 
-    /**
-     * @brief Controls turn-taking and win/draw checking.
-     * Supports both Console loops (run) and GUI button clicks (submit_move + step_ai).
-     */
-    template <typename T>
-    class GameEngine {
-    private:
-        std::shared_ptr<Board<T>> boardPtr;
-        std::array<std::shared_ptr<Player<T>>, 2> players;
-        std::shared_ptr<UI<T>> ui;
-
-        int current_turn = 0;
-        GameStatus status = GameStatus::IN_PROGRESS;
-        std::string status_message;
-
-    public:
-        GameEngine(std::shared_ptr<Board<T>> b,
-            std::array<std::shared_ptr<Player<T>>, 2> p,
-            std::shared_ptr<UI<T>> u = nullptr)
-            : boardPtr(b), players(p), ui(u) {
-            players[0]->set_board_ptr(boardPtr.get());
-            players[1]->set_board_ptr(boardPtr.get());
+    void step_ai() {
+        if (status != GameStatus::IN_PROGRESS) return;
+        Player<T>& active = *players[current_turn];
+        if (active.get_type() != PlayerType::HUMAN) {
+            auto move = active.choose_move();
+            if (move) submit_move(*move);
         }
+    }
 
-        const Board<T>& get_board() const { return *boardPtr; }
-        const Player<T>& get_current_player() const { return *players[current_turn]; }
-        GameStatus get_status() const { return status; }
-        std::string get_status_message() const { return status_message; }
-
-        // Used by both GUI click handlers and Console loop
-        bool submit_move(const Move<T>& move) {
-            if (status != GameStatus::IN_PROGRESS) return false;
-            if (!boardPtr->update_board(move)) return false;
-
+    void run() {
+        ui->display_board_matrix(boardPtr->get_display_matrix());
+        while (status == GameStatus::IN_PROGRESS) {
             Player<T>& active = *players[current_turn];
-            Player<T>& opponent = *players[1 - current_turn];
-
-            if (boardPtr->is_win(active)) {
-                status = GameStatus::WIN;
-                status_message = active.get_name() + " wins!";
+            auto fetch_move = [&]() -> std::optional<Move<T>> {
+                return (active.get_type() == PlayerType::HUMAN)
+                           ? ui->get_human_move(active)
+                           : active.choose_move();
+            };
+            std::optional<Move<T>> move = fetch_move();
+            while (!move || !submit_move(*move)) {
+                if (!std::cin) return;
+                ui->display_message("Invalid move. Try again.");
+                move = fetch_move();
             }
-            else if (boardPtr->is_lose(active)) {
-                status = GameStatus::LOSE;
-                status_message = opponent.get_name() + " wins!";
-            }
-            else if (boardPtr->is_draw(active)) {
-                status = GameStatus::DRAW;
-                status_message = "Draw!";
-            }
-            else {
-                current_turn = 1 - current_turn;
-            }
-            return true;
-        }
-
-        // Lets AI or Random player take its turn automatically (useful in GUI after a human clicks)
-        bool step_ai() {
-            if (status != GameStatus::IN_PROGRESS) return false;
-            if (players[current_turn]->get_type() == PlayerType::HUMAN) return false;
-
-            std::optional<Move<T>> move = players[current_turn]->choose_move();
-            if (!move) return false;
-
-            return submit_move(*move);
-        }
-
-        // Standard blocking loop for Console games
-        void run() {
             ui->display_board_matrix(boardPtr->get_display_matrix());
-
-            while (status == GameStatus::IN_PROGRESS) {
-                Player<T>& active = *players[current_turn];
-
-                auto fetch_move = [&]() -> std::optional<Move<T>> {
-                    return (active.get_type() == PlayerType::HUMAN)
-                        ? ui->get_human_move(active)
-                        : active.choose_move();
-                    };
-
-                std::optional<Move<T>> move = fetch_move();
-                while (!move || !submit_move(*move)) {
-                    ui->display_message("Invalid move. Try again.");
-                    move = fetch_move();
-                }
-
-                ui->display_board_matrix(boardPtr->get_display_matrix());
-            }
-
-            ui->display_message(status_message);
         }
-    };
+        ui->display_message(status_message);
+    }
+
+    GameStatus get_status() const { return status; }
+    std::string get_status_message() const { return status_message; }
+};
 
 } // namespace bgf
